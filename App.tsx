@@ -30,6 +30,11 @@ const App: React.FC = () => {
   const [isDarkMode, setIsDarkMode] = useState(false);
   const [accentColor, setAccentColor] = useState('indigo');
 
+  // Recording State
+  const [isRecording, setIsRecording] = useState(false);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+
   // Refs
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -83,7 +88,6 @@ const App: React.FC = () => {
     try {
       let accumulatedText = '';
       
-      // We pass the *previous* messages + the new user message to the service
       await streamGeminiResponse(
         messages, 
         newUserMsg.text, 
@@ -96,7 +100,6 @@ const App: React.FC = () => {
           ));
         },
         (base64, mimeType) => {
-          // Callback for generated images
           setMessages(prev => prev.map(msg => 
             msg.id === botMsgId 
               ? { 
@@ -139,6 +142,67 @@ const App: React.FC = () => {
 
     reader.readAsDataURL(file);
     if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const startRecording = async () => {
+    try {
+      // Check for Pro tier if we want to gate audio
+      if (subscriptionTier === SubscriptionTier.FREE) {
+        setIsPricingOpen(true);
+        return;
+      }
+
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mediaRecorder = new MediaRecorder(stream);
+      mediaRecorderRef.current = mediaRecorder;
+      audioChunksRef.current = [];
+
+      mediaRecorder.ondataavailable = (event) => {
+        if (event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
+      };
+
+      mediaRecorder.onstop = () => {
+        const mimeType = mediaRecorder.mimeType || 'audio/webm';
+        const audioBlob = new Blob(audioChunksRef.current, { type: mimeType });
+        const reader = new FileReader();
+        reader.readAsDataURL(audioBlob);
+        reader.onloadend = () => {
+          const base64String = reader.result as string;
+          const base64Data = base64String.split(',')[1];
+          const newAttachment: Attachment = {
+            mimeType: mimeType,
+            data: base64Data,
+            fileName: 'Voice Note.webm'
+          };
+          setAttachments(prev => [...prev, newAttachment]);
+        };
+        // Stop all tracks to release mic
+        stream.getTracks().forEach(track => track.stop());
+      };
+
+      mediaRecorder.start();
+      setIsRecording(true);
+    } catch (error) {
+      console.error("Error accessing microphone:", error);
+      alert("Could not access microphone. Please ensure permissions are granted.");
+    }
+  };
+
+  const stopRecording = () => {
+    if (mediaRecorderRef.current && isRecording) {
+      mediaRecorderRef.current.stop();
+      setIsRecording(false);
+    }
+  };
+
+  const handleMicClick = () => {
+    if (isRecording) {
+      stopRecording();
+    } else {
+      startRecording();
+    }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -320,6 +384,13 @@ const App: React.FC = () => {
                   <div key={idx} className="relative group shrink-0">
                     {att.mimeType.startsWith('image/') ? (
                       <img src={`data:${att.mimeType};base64,${att.data}`} alt="preview" className="h-20 w-20 object-cover rounded-lg border border-gray-300 dark:border-gray-600" />
+                    ) : att.mimeType.startsWith('audio/') ? (
+                      <div className={`h-20 w-20 flex flex-col items-center justify-center rounded-lg border border-gray-300 dark:border-gray-600 bg-red-50 dark:bg-red-900/20`}>
+                        <div className="w-8 h-8 rounded-full bg-red-100 dark:bg-red-800 flex items-center justify-center mb-1">
+                          <svg className="w-4 h-4 text-red-500 dark:text-red-300" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M7 4a3 3 0 016 0v4a3 3 0 11-6 0V4zm4 10.93A7.001 7.001 0 0017 8a1 1 0 10-2 0A5 5 0 015 8a1 1 0 00-2 0 7.001 7.001 0 006 6.93V17H6a1 1 0 100 2h8a1 1 0 100-2h-3v-2.07z" clipRule="evenodd" /></svg>
+                        </div>
+                        <span className="text-[10px] text-gray-500 dark:text-gray-400">Audio</span>
+                      </div>
                     ) : (
                       <div className="h-20 w-20 bg-gray-100 dark:bg-gray-700 rounded-lg flex items-center justify-center border border-gray-300 dark:border-gray-600">
                         <span className="text-xs text-gray-500 dark:text-gray-400 break-all px-1 text-center">{att.fileName}</span>
@@ -357,21 +428,40 @@ const App: React.FC = () => {
                  )}
               </button>
               
+              {/* Mic Button */}
+              <button 
+                onClick={handleMicClick}
+                className={`p-2 rounded-lg transition-colors ${
+                  isRecording 
+                    ? 'text-red-500 bg-red-100 dark:bg-red-900/30 animate-pulse' 
+                    : `text-gray-500 dark:text-gray-400 hover:text-${accentColor}-600 hover:bg-gray-200 dark:hover:bg-gray-800`
+                } ${subscriptionTier === SubscriptionTier.FREE ? 'opacity-50' : ''}`}
+                title={subscriptionTier === SubscriptionTier.FREE ? "Upgrade to Pro for Voice Mode" : (isRecording ? "Stop Recording" : "Record Audio")}
+              >
+                 <svg className="w-6 h-6" fill={isRecording ? "currentColor" : "none"} viewBox="0 0 24 24" stroke="currentColor">
+                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" />
+                 </svg>
+                 {subscriptionTier === SubscriptionTier.FREE && !isRecording && (
+                   <span className="absolute top-1 right-1 text-xs text-amber-500">🔒</span>
+                 )}
+              </button>
+
               <textarea
                 value={inputText}
                 onChange={(e) => setInputText(e.target.value)}
                 onKeyDown={handleKeyDown}
-                placeholder="Ask anything..."
+                placeholder={isRecording ? "Recording..." : "Ask anything..."}
                 className="flex-1 max-h-32 bg-transparent border-none focus:ring-0 resize-none py-3 text-sm text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500"
                 rows={1}
                 style={{ minHeight: '44px' }}
+                disabled={isRecording}
               />
 
               <button 
                 onClick={handleSendMessage}
-                disabled={(!inputText.trim() && attachments.length === 0) || isTyping}
+                disabled={(!inputText.trim() && attachments.length === 0) || isTyping || isRecording}
                 className={`p-2 rounded-lg mb-1 transition-all ${
-                  (!inputText.trim() && attachments.length === 0) || isTyping 
+                  (!inputText.trim() && attachments.length === 0) || isTyping || isRecording
                     ? 'bg-gray-200 dark:bg-gray-700 text-gray-400 dark:text-gray-500' 
                     : `bg-${accentColor}-600 text-white hover:bg-${accentColor}-700 shadow-sm`
                 }`}

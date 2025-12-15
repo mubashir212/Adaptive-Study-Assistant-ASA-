@@ -1,5 +1,7 @@
 {
-  "name": "Copy of ASA - Adaptive Study Assistant",
-  "description": "A multi-turn conversational AI subject expert. Features adaptive teaching styles, multimodal homework help, and code interpretation.",
-  "requestFramePermissions": []
+  "name": "ASA - Adaptive Study Assistant",
+  "description": "A multi-turn conversational AI subject expert. Features adaptive teaching styles, multimodal homework help, code interpretation, and voice interaction.",
+  "requestFramePermissions": [
+    "microphone"
+  ]
 }
